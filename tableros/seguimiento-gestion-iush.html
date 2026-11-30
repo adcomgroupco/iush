@@ -617,6 +617,12 @@ async function cargarComparativo() {
       { label: '2026-1 (SIGMA)', backgroundColor: COL0, data: W.map(w => w.s0) },
       { label: '2027-1 (CRM)', backgroundColor: W.map(w => w.est === 'En curso' ? COL1 + '88' : COL1), data: W.map(w => w.est === 'Futura' ? null : w.s1) }], false);
     sem.options.plugins.tooltip.callbacks.afterTitle = it => { const w = W[it[0].dataIndex]; return 'Año pasado: semana del ' + dm(w.ini0) + (w.est === 'En curso' ? ' · semana en curso (parcial)' : ''); };
+    // etiquetas de datos encima de cada barra (no en semanas futuras de 2027-1 ni en ceros)
+    const lblSem = { anchor: 'end', align: 'end', offset: 1, color: '#4a4a47', font: { family: 'Poppins', size: 9 },
+      display: x => x.dataset.data[x.dataIndex] != null && x.dataset.data[x.dataIndex] !== 0, formatter: v => fmt(v) };
+    sem.data.datasets.forEach(d => { d.datalabels = lblSem; });
+    sem.options.scales.y.grace = '10%';
+    sem.plugins = [ChartDataLabels];
     chart('ch-cmp-sem', sem);
     // acumulado como en el tablero de educación: barras (2026-1 gris, 2027-1 azul) y línea de variación acumulada en el eje derecho.
     // En la semana en curso el 2026-1 se corta en el mismo día del año pasado; sin % si 2026-1 tiene menos de 5 inscritos (MIN_CMP).
