@@ -10,6 +10,7 @@
 <link href="https://fonts.googleapis.com/css2?family=Poppins:wght@300;400;500;600;700&display=swap" rel="stylesheet">
 <script src="https://cdnjs.cloudflare.com/ajax/libs/PapaParse/5.4.1/papaparse.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.0/chart.umd.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/chartjs-plugin-datalabels/2.2.0/chartjs-plugin-datalabels.min.js"></script>
 <style>
 :root{
   --black:#050505;--white:#fcfcfa;--yellow:#ffd400;
@@ -358,6 +359,15 @@ td.raw{font-size:11px;color:var(--gray-400);white-space:normal;line-height:1.5;m
         <div id="fun-adm"></div>
         <div class="foot-note" id="fun-adm-nota" style="padding:10px 0 0;border:0"></div></div>
     </div>
+    <div class="card tcard cmp-ins" id="cmp-ins">
+      <div class="tbar"><b style="font-size:12px">Inscritos 2027-1 vs 2026-1</b><span class="sp"></span><span class="sec-note">semanas de lunes a domingo; cada semana se compara con la misma semana del año pasado</span></div>
+      <div class="kpi-grid k4" id="kpi-cmp" style="padding:12px 14px 0"></div>
+      <div class="two-col" style="padding:0 14px">
+        <div class="card chart-card"><div class="cc-h">Inscritos por semana</div><div class="chart-wrap"><canvas id="ch-cmp-sem"></canvas></div></div>
+        <div class="card chart-card"><div class="cc-h">Inscritos acumulados<span class="sec-note">barras: acumulado a cada semana · línea: variación acumulada contra 2026-1</span></div><div class="chart-wrap"><canvas id="ch-cmp-acu"></canvas></div></div>
+      </div>
+      <div class="foot-note" id="cmp-nota"></div>
+    </div>
     <div class="two-col">
       <div class="card chart-card"><div class="cc-h">¿De qué fuente vienen las admisiones?<span class="sec-note" id="n-torta-adm"></span></div><div class="chart-wrap torta"><canvas id="ch-torta-adm"></canvas></div></div>
       <div class="card chart-card"><div class="cc-h">¿De qué fuente vienen las matrículas?<span class="sec-note" id="n-torta-mat"></span></div><div class="chart-wrap torta"><canvas id="ch-torta-mat"></canvas></div></div>
@@ -496,6 +506,7 @@ async function load() {
     return;
   }
   document.getElementById('loading').style.display = 'none';
+  cargarComparativo();
 }
 
 /* ---------- derivados por registro ---------- */
@@ -582,6 +593,63 @@ function filtrados() {
 }
 
 /* ---------- componentes ---------- */
+/* ---------- comparativo de inscritos 2027-1 vs 2026-1 (pestaña COMPARATIVO_INSCRITOS) ---------- */
+async function cargarComparativo() {
+  const box = document.getElementById('cmp-ins');
+  try {
+    const rows = (await sheet('COMPARATIVO_INSCRITOS')).filter(r => /^\d+$/.test(String(r[0]).trim()));
+    if (!rows.length) throw new Error('sin filas');
+    const num = v => { v = String(v == null ? '' : v).trim(); return v === '' ? null : +v.replace(/\./g, '').replace(',', '.'); };
+    const W = rows.map(r => ({ n: +r[0], ini: pd(r[1]), ini0: pd(r[3]), est: clean(r[4]), s0: num(r[5]), s1: num(r[6]), a0: num(r[7]), a1: num(r[8]), hoy0: num(r[9]) }));
+    const act = W.filter(w => w.est !== 'Futura'), cur = act[act.length - 1];
+    if (!cur || cur.a1 == null) throw new Error('sin datos del CRM');
+    const dif = cur.a1 - cur.hoy0, cerr = act.filter(w => w.est === 'Cerrada'), ult = cerr[cerr.length - 1];
+    const fv = (a, b) => b ? ((a / b - 1) * 100).toFixed(1).replace('.', ',') + ' %' : '—';
+    const sg = v => (v > 0 ? '+' : '') + fmt(v);
+    document.getElementById('kpi-cmp').innerHTML =
+      kpi('Inscritos 2027-1 a hoy', fmt(cur.a1), 'CRM, desde el inicio del periodo') +
+      kpi('2026-1 al mismo día', fmt(cur.hoy0), 'SIGMA, 52 semanas antes') +
+      kpi('Diferencia', sg(dif), fv(cur.a1, cur.hoy0) + (dif >= 0 ? ' por encima' : ' por debajo'), dif >= 0 ? '' : 'k-r') +
+      (ult ? kpi('Última semana cerrada', fmt(ult.s1) + ' vs ' + fmt(ult.s0), 'semana ' + ult.n + ' (' + dm(ult.ini) + ') · ' + fv(ult.s1, ult.s0)) : '');
+    const lab = W.map(w => 'S' + w.n + ' · ' + dm(w.ini));
+    const COL0 = C.gris, COL1 = C.azul;
+    const sem = barCfg(lab, [
+      { label: '2026-1 (SIGMA)', backgroundColor: COL0, data: W.map(w => w.s0) },
+      { label: '2027-1 (CRM)', backgroundColor: W.map(w => w.est === 'En curso' ? COL1 + '88' : COL1), data: W.map(w => w.est === 'Futura' ? null : w.s1) }], false);
+    sem.options.plugins.tooltip.callbacks.afterTitle = it => { const w = W[it[0].dataIndex]; return 'Año pasado: semana del ' + dm(w.ini0) + (w.est === 'En curso' ? ' · semana en curso (parcial)' : ''); };
+    chart('ch-cmp-sem', sem);
+    // acumulado como en el tablero de educación: barras (2026-1 gris, 2027-1 azul) y línea de variación acumulada en el eje derecho.
+    // En la semana en curso el 2026-1 se corta en el mismo día del año pasado; sin % si 2026-1 tiene menos de 5 inscritos (MIN_CMP).
+    const MIN_CMP = 5;
+    const b0 = W.map(w => w.est === 'En curso' ? w.hoy0 : w.a0), b1 = W.map(w => w.est === 'Futura' ? null : w.a1);
+    const vr = W.map((w, i) => b1[i] == null || !b0[i] || b0[i] < MIN_CMP ? null : (b1[i] / b0[i] - 1) * 100);
+    const cv = i => vr[i] == null ? '#999' : vr[i] >= 0 ? '#16693a' : '#c2261c';
+    const fP = v => (v >= 0 ? '+' : '') + v.toFixed(1).replace('.', ',') + ' %';
+    const lblBar = { anchor: 'end', align: 'end', offset: 1, color: '#4a4a47', font: { family: 'Poppins', size: 9 },
+      display: x => x.dataset.data[x.dataIndex] != null && W[x.dataIndex].est !== 'Futura', formatter: v => fmt(v) };
+    const acu = barCfg(lab, [
+      { type: 'line', label: 'Variación acumulada', data: vr, yAxisID: 'y2', borderColor: '#1a1a1a', backgroundColor: '#1a1a1a', borderWidth: 1.5,
+        tension: .25, spanGaps: false, order: 0, pointRadius: 3.5, pointBackgroundColor: vr.map((_, i) => cv(i)), pointBorderColor: vr.map((_, i) => cv(i)),
+        datalabels: { display: x => vr[x.dataIndex] != null, align: 'top', offset: 4, color: x => cv(x.dataIndex), font: { family: 'Poppins', size: 10, weight: '700' }, formatter: fP } },
+      { label: 'Acumulado 2026-1 (SIGMA)', backgroundColor: COL0, data: b0, order: 1, datalabels: lblBar },
+      { label: 'Acumulado 2027-1 (CRM)', backgroundColor: W.map(w => w.est === 'En curso' ? COL1 + '88' : COL1), data: b1, order: 1, datalabels: lblBar }], false);
+    acu.options.scales.y.grace = '10%';
+    acu.options.scales.y2 = { position: 'right', grid: { display: false }, border: { display: false }, grace: '15%',
+      ticks: { font: { family: 'Poppins', size: 10 }, callback: v => v + ' %' }, title: { display: true, text: 'Variación', font: { family: 'Poppins', size: 10 } } };
+    acu.options.plugins.tooltip.callbacks.label = c => ' ' + c.dataset.label + ': ' + (c.raw == null ? '—' : c.dataset.yAxisID === 'y2' ? fP(c.raw) : fmt(c.raw));
+    acu.options.plugins.tooltip.callbacks.afterTitle = it => { const w = W[it[0].dataIndex]; return 'Año pasado: hasta la semana del ' + dm(w.ini0) + (w.est === 'En curso' ? ' · semana en curso: 2026-1 cortado al mismo día' : ''); };
+    acu.plugins = [ChartDataLabels];
+    chart('ch-cmp-acu', acu);
+    document.getElementById('cmp-nota').innerHTML =
+      '<b>2027-1:</b> oportunidades del CRM del periodo 20271 en etapa Inscrito, Admitido o Matriculado, por su fecha de inscripción (las inscritas antes del 19-oct-2026 quedan en la semana 1; las que no tienen fecha no se cuentan). ' +
+      '<b>2026-1:</b> inscritos que reportó SIGMA para ese periodo (261), por fecha de inscripción. La barra clara es la semana en curso, todavía incompleta; la comparación a hoy corta el 2026-1 en el mismo día del año pasado. ' +
+      '<b>Variación acumulada</b> (línea, eje derecho): acumulado 2027-1 contra el acumulado 2026-1 a la misma semana, <span style="color:#16693a">verde</span> si vamos por encima y <span style="color:#c2261c">rojo</span> si vamos por debajo; sin % cuando 2026-1 tiene menos de 5 inscritos. Las barras grises de 2026-1 siguen hasta abril como referencia de lo que viene. Matrículas: cuando IUSH envíe las fechas de matrícula de 2026-1.';
+  } catch (e) {
+    console.error(e);
+    box.innerHTML = '<div class="foot-note">No se pudo cargar el comparativo de inscritos (pestaña COMPARATIVO_INSCRITOS): ' + esc(e.message) + '</div>';
+  }
+}
+
 function kpi(label, value, sub, cls) {
   return `<div class="card kpi-card ${cls || ''}"><div class="kpi-label">${label}</div><div class="kpi-value">${value}</div>${sub ? `<div class="kpi-sub">${sub}</div>` : ''}</div>`;
 }
