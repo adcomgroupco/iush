@@ -628,7 +628,13 @@ async function cargarComparativo() {
     // acumulado como en el tablero de educación: barras (2026-1 gris, 2027-1 azul) y línea de variación acumulada en el eje derecho.
     // En la semana en curso el 2026-1 se corta en el mismo día del año pasado; sin % si 2026-1 tiene menos de 5 inscritos (MIN_CMP).
     const MIN_CMP = 5;
-    const b0 = W.map(w => w.est === 'En curso' ? w.hoy0 : w.a0), b1 = W.map(w => w.est === 'Futura' ? null : w.a1);
+    // Segundo proceso de admisión (reunión 9-dic con IUSH): desde la semana que empieza el 1-feb el acumulado vuelve a cero
+    // en las dos series y cuenta solo lo que llega desde febrero. La gráfica semanal no cambia.
+    const kFeb = W.findIndex(w => w.ini && ymd(w.ini) >= '2027-02-01');
+    const base = kFeb > 0 ? W[kFeb - 1] : null;
+    const rst = (v, i, b) => v == null || !base || i < kFeb ? v : v - (b || 0);
+    const b0 = W.map((w, i) => rst(w.est === 'En curso' ? w.hoy0 : w.a0, i, base && base.a0)),
+      b1 = W.map((w, i) => rst(w.est === 'Futura' ? null : w.a1, i, base && base.a1));
     const vr = W.map((w, i) => b1[i] == null || !b0[i] || b0[i] < MIN_CMP ? null : (b1[i] / b0[i] - 1) * 100);
     const cv = i => vr[i] == null ? '#999' : vr[i] >= 0 ? '#16693a' : '#c2261c';
     const fP = v => (v >= 0 ? '+' : '') + v.toFixed(1).replace('.', ',') + ' %';
@@ -645,12 +651,20 @@ async function cargarComparativo() {
       ticks: { font: { family: 'Poppins', size: 10 }, callback: v => v + ' %' }, title: { display: true, text: 'Variación', font: { family: 'Poppins', size: 10 } } };
     acu.options.plugins.tooltip.callbacks.label = c => ' ' + c.dataset.label + ': ' + (c.raw == null ? '—' : c.dataset.yAxisID === 'y2' ? fP(c.raw) : fmt(c.raw));
     acu.options.plugins.tooltip.callbacks.afterTitle = it => { const w = W[it[0].dataIndex]; return 'Año pasado: hasta la semana del ' + dm(w.ini0) + (w.est === 'En curso' ? ' · semana en curso: 2026-1 cortado al mismo día' : ''); };
-    acu.plugins = [ChartDataLabels];
+    // línea vertical punteada entre la última semana de enero y la primera de febrero
+    const marcaFeb = { id: 'marcaFeb', afterDatasetsDraw(ch) {
+      if (!(kFeb > 0)) return;
+      const x = (ch.scales.x.getPixelForValue(kFeb - 1) + ch.scales.x.getPixelForValue(kFeb)) / 2, a = ch.chartArea, g = ch.ctx;
+      g.save(); g.strokeStyle = '#8a8a85'; g.lineWidth = 1; g.setLineDash([4, 4]);
+      g.beginPath(); g.moveTo(x, a.top); g.lineTo(x, a.bottom); g.stroke(); g.setLineDash([]);
+      g.fillStyle = '#6b6b66'; g.font = '10px Poppins'; g.textAlign = 'left'; g.fillText('Inicia proceso de febrero', x + 4, a.top + 10);
+      g.restore(); } };
+    acu.plugins = [ChartDataLabels, marcaFeb];
     chart('ch-cmp-acu', acu);
     document.getElementById('cmp-nota').innerHTML =
       '<b>2027-1:</b> oportunidades del CRM del periodo 20271 en etapa Inscrito, Admitido o Matriculado, por su fecha de inscripción (las inscritas antes del 19-oct-2026 quedan en la semana 1; las que no tienen fecha no se cuentan). ' +
       '<b>2026-1:</b> inscritos que reportó SIGMA para ese periodo (261), por fecha de inscripción. La barra clara es la semana en curso, todavía incompleta; la comparación a hoy corta el 2026-1 en el mismo día del año pasado. ' +
-      '<b>Variación acumulada</b> (línea, eje derecho): acumulado 2027-1 contra el acumulado 2026-1 a la misma semana, <span style="color:#16693a">verde</span> si vamos por encima y <span style="color:#c2261c">rojo</span> si vamos por debajo; sin % cuando 2026-1 tiene menos de 5 inscritos. Las barras grises de 2026-1 siguen hasta abril como referencia de lo que viene. Matrículas: cuando IUSH envíe las fechas de matrícula de 2026-1.';
+      '<b>Variación acumulada</b> (línea, eje derecho): acumulado 2027-1 contra el acumulado 2026-1 a la misma semana, <span style="color:#16693a">verde</span> si vamos por encima y <span style="color:#c2261c">rojo</span> si vamos por debajo; sin % cuando 2026-1 tiene menos de 5 inscritos. Desde la semana del 1 de febrero empieza el segundo proceso de admisión: el acumulado y la variación vuelven a cero y cuentan solo lo inscrito desde febrero (la gráfica por semana no cambia). Las barras grises de 2026-1 siguen hasta abril como referencia de lo que viene. Matrículas: cuando IUSH envíe las fechas de matrícula de 2026-1.';
   } catch (e) {
     console.error(e);
     box.innerHTML = '<div class="foot-note">No se pudo cargar el comparativo de inscritos (pestaña COMPARATIVO_INSCRITOS): ' + esc(e.message) + '</div>';
